@@ -305,6 +305,7 @@ observeEvent(input$uploadData, {
         exp_file=unz(exp_file, fnames[1])
       }
       data_wide=read.csv(exp_file, row.name=1, header=T, check.names=F)
+      data_wide[!is.finite(as.matrix(data_wide))] <- NA
       data_wide=cleanup_empty(data_wide)
       IDs=rownames(data_wide);
       
@@ -396,6 +397,8 @@ observeEvent(input$uploadData, {
 
       #network
       #if data_wide has many genes, trim down to 10K
+      minCol=max(round(ncol(data_wide)/2), 2)
+      data_wide <- data_wide[rowSums(!is.na(data_wide)) >= minCol, ]
       if (nrow(data_wide)>10000 ) {
         dataSD=apply(data_wide, 1, function(x) sd(x,na.rm=T))
         dataM=rowMeans(data_wide)
