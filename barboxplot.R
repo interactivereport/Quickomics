@@ -82,6 +82,216 @@ apply_manual_yrange <- function(p, expr_values, ymin, ymax) {
   }
 }
 
+# ---- Significance brackets (P value stars from the comparison results) ----
+# Stars use the same cut-offs as xOmicsShiny.
+p_to_stars <- function(p) {
+  dplyr::case_when(p <= 0.001 ~ "***", p <= 0.01 ~ "**", p <= 0.05 ~ "*",
+                   p <= 0.1 ~ ".", TRUE ~ "")
+}
+
+# Side-by-side spacing shared by the box, violin, bar, mean and point layers,
+# so bracket ends land on the boxes.
+sig_dodge_width <- 0.8
+
+# Test and control samples of each comparison, from sel_comp (sample_list,
+# Group_name, Group_test, Group_ctrl). Returns one row per comparison and
+# side: test, side ("test"/"ctrl"), sampleid.
+comparison_samples <- function(tests, sel_comp, MetaData) {
+  if (is.null(sel_comp) || is.null(MetaData) ||
+      !all(c("Comparison", "Group_test", "Group_ctrl", "sample_list") %in% colnames(sel_comp))) return(NULL)
+  sc <- sel_comp[as.character(sel_comp$Comparison) %in% tests, , drop = FALSE]
+  if (nrow(sc) == 0) return(NULL)
+  gname <- if ("Group_name" %in% colnames(sc)) as.character(sc$Group_name) else rep("", nrow(sc))
+  gname[is.na(gname) | gname == ""] <- "group"
+  out <- lapply(seq_len(nrow(sc)), function(k) {
+    if (!gname[k] %in% colnames(MetaData)) return(NULL)
+    ids <- trimws(strsplit(as.character(sc$sample_list[k]), ",", fixed = TRUE)[[1]])
+    md <- MetaData[as.character(MetaData$sampleid) %in% ids, , drop = FALSE]
+    gv <- as.character(md[[gname[k]]])
+    t_ids <- as.character(md$sampleid[gv %in% as.character(sc$Group_test[k])])
+    c_ids <- as.character(md$sampleid[gv %in% as.character(sc$Group_ctrl[k])])
+    if (length(t_ids) == 0 || length(c_ids) == 0) return(NULL)
+    data.frame(test = as.character(sc$Comparison[k]),
+               side = c(rep("test", length(t_ids)), rep("ctrl", length(c_ids))),
+               sampleid = c(t_ids, c_ids), stringsAsFactors = FALSE)
+  })
+  out <- do.call(rbind, out)
+  if (is.null(out) || nrow(out) == 0) NULL else out
+}
+
+# Fallback for projects without sample lists: split the comparison name at
+# "vs"; both halves must be values of the X Axis column.
+comparison_groups_by_name <- function(tests, x_levels) {
+  out <- data.frame(test = as.character(tests), start = NA_character_,
+                    end = NA_character_, stringsAsFactors = FALSE)
+  for (k in seq_len(nrow(out))) {
+    for (sep in c("_vs_", ".vs.", " vs ", "-vs-", "vs")) {
+      parts <- strsplit(out$test[k], sep, fixed = TRUE)[[1]]
+      if (length(parts) != 2) next
+      parts <- gsub("^[[:space:]_.-]+|[[:space:]_.-]+$", "", parts)
+      if (all(parts %in% x_levels)) { out$start[k] <- parts[1]; out$end[k] <- parts[2]; break }
+    }
+  }
+  out[!is.na(out$start) & out$start != out$end, ]
+}
+
+# One row per bracket: gene label, the two box positions (numeric, as drawn
+# in that panel), star label and height.
+# A comparison gets a bracket only when all its test samples sit in one box
+# and all its control samples in another. When Color By differs from X Axis
+# (several boxes per X position), only brackets within one X position are kept.
+# position "top": stacked above the highest point of the gene.
+# position "inside": just above the two boxes compared (and those between).
+sig_bracket_df <- function(data_long_tmp, results_long_tmp, sel_comp, MetaData, x_col, color_col,
+                           p_col = "P.Value", p_cut = 0.05, position = "top", dodge = TRUE, violin = FALSE) {
+  if (is.null(results_long_tmp) || nrow(results_long_tmp) == 0 ||
+      !all(c("UniqueID", "test", p_col) %in% colnames(results_long_tmp)) ||
+      !all(c(x_col, color_col, "sampleid") %in% colnames(data_long_tmp))) return(NULL)
+  one_box_per_x <- identical(x_col, color_col)
+  lv <- function(v) if (is.factor(v)) levels(v) else as.character(sort(unique(v)))
+  x_all <- lv(data_long_tmp[[x_col]]); c_all <- lv(data_long_tmp[[color_col]])
+
+  genes <- data_long_tmp %>%
+    dplyr::distinct(UniqueID, labelgeneid) %>%
+    dplyr::mutate(UniqueID = as.character(UniqueID))
+  # A label shared by several UniqueIDs pools their data in one panel, so
+  # no single comparison result fits it: leave those panels without brackets.
+  genes <- genes %>% dplyr::group_by(labelgeneid) %>% dplyr::filter(dplyr::n() == 1) %>% dplyr::ungroup()
+  res <- results_long_tmp %>%
+    dplyr::mutate(UniqueID = as.character(UniqueID), test = as.character(test),
+                  .p = .data[[p_col]]) %>%
+    dplyr::filter(!is.na(.p) & .p < p_cut) %>%
+    dplyr::inner_join(genes, by = "UniqueID") %>%
+    dplyr::select(labelgeneid, test, .p)
+  if (nrow(res) == 0) return(NULL)
+
+  # Boxes as drawn: per gene, X values present (panel order) and Color By
+  # values present at each X (dodge order).
+  d <- data_long_tmp %>%
+    dplyr::filter(as.character(labelgeneid) %in% as.character(res$labelgeneid)) %>%
+    dplyr::mutate(.x = as.character(.data[[x_col]]), .c = as.character(.data[[color_col]]),
+                  sampleid = as.character(sampleid), labelgeneid = as.character(labelgeneid))
+  boxes <- d %>%
+    dplyr::group_by(labelgeneid, .x, .c) %>%
+    dplyr::summarise(top = max(c(expr, mean(expr, na.rm = TRUE) +
+                                   ifelse(dplyr::n() > 1, sd(expr, na.rm = TRUE) / sqrt(dplyr::n()), 0)), na.rm = TRUE),
+                     bottom = min(expr, na.rm = TRUE),
+                     # geom_violin(trim = FALSE) draws the outline 3 bandwidths past the data
+                     vpad = if (violin && sum(!is.na(expr)) > 1) 3 * stats::bw.nrd0(stats::na.omit(expr)) else 0,
+                     .groups = "drop") %>%
+    dplyr::mutate(top = top + vpad, bottom = bottom - vpad) %>%
+    dplyr::group_by(labelgeneid) %>%
+    dplyr::mutate(xi = match(.x, x_all[x_all %in% .x])) %>%
+    dplyr::group_by(labelgeneid, .x) %>%
+    dplyr::mutate(n_c = dplyr::n(), ci = rank(match(.c, c_all)),
+                  pos = if (dodge) xi - sig_dodge_width / 2 + (ci - 0.5) * sig_dodge_width / n_c else xi) %>%
+    dplyr::ungroup()
+
+  # Which box each side of each comparison falls in.
+  cs <- comparison_samples(unique(res$test), sel_comp, MetaData)
+  pairs <- NULL
+  if (!is.null(cs)) {
+    pairs <- cs %>%
+      dplyr::inner_join(d %>% dplyr::distinct(labelgeneid, sampleid, .x, .c), by = "sampleid",
+                        relationship = "many-to-many") %>%
+      dplyr::group_by(test, labelgeneid, side) %>%
+      dplyr::summarise(nbox = dplyr::n_distinct(.x, .c), .x = dplyr::first(.x), .c = dplyr::first(.c), .groups = "drop") %>%
+      dplyr::filter(nbox == 1)
+    pairs <- if (all(c("test", "ctrl") %in% pairs$side)) {
+      pairs %>%
+        tidyr::pivot_wider(id_cols = c(test, labelgeneid), names_from = side, values_from = c(.x, .c)) %>%
+        dplyr::filter(!is.na(.x_test) & !is.na(.x_ctrl)) %>%
+        dplyr::select(test, labelgeneid, .x_test, .x_ctrl, .c_test, .c_ctrl)
+    } else NULL
+  }
+  # Comparisons without sample lists: match by name when each X position has one box.
+  named <- setdiff(unique(res$test), if (is.null(cs)) character(0) else unique(cs$test))
+  if (length(named) > 0 && one_box_per_x) {
+    cg <- comparison_groups_by_name(named, x_all)
+    if (nrow(cg) > 0) {
+      byname <- res %>% dplyr::filter(test %in% cg$test) %>% dplyr::distinct(test, labelgeneid) %>%
+        dplyr::mutate(labelgeneid = as.character(labelgeneid)) %>%
+        dplyr::inner_join(cg, by = "test") %>%
+        dplyr::transmute(test, labelgeneid, .x_test = start, .x_ctrl = end, .c_test = start, .c_ctrl = end)
+      pairs <- dplyr::bind_rows(pairs, byname)
+    }
+  }
+  if (is.null(pairs) || nrow(pairs) == 0) return(NULL)
+  if (!one_box_per_x) pairs <- pairs %>% dplyr::filter(.x_test == .x_ctrl)
+  if (nrow(pairs) == 0) return(NULL)
+
+  bx <- boxes %>% dplyr::select(labelgeneid, .x, .c, pos)
+  res <- res %>%
+    dplyr::mutate(labelgeneid = as.character(labelgeneid)) %>%
+    dplyr::inner_join(pairs, by = c("test", "labelgeneid")) %>%
+    dplyr::inner_join(bx %>% dplyr::rename(.x_test = .x, .c_test = .c, start = pos), by = c("labelgeneid", ".x_test", ".c_test")) %>%
+    dplyr::inner_join(bx %>% dplyr::rename(.x_ctrl = .x, .c_ctrl = .c, end = pos), by = c("labelgeneid", ".x_ctrl", ".c_ctrl")) %>%
+    dplyr::filter(start != end)
+  if (nrow(res) == 0) return(NULL)
+
+  out <- lapply(split(res, res$labelgeneid), function(g) {
+    tg <- boxes[boxes$labelgeneid == g$labelgeneid[1], ]
+    rng <- max(tg$top) - min(tg$bottom)
+    if (!is.finite(rng) || rng <= 0) rng <- max(abs(tg$top), 1)
+    step <- 0.1 * rng
+    g$lo <- pmin(g$start, g$end); g$hi <- pmax(g$start, g$end)
+    g <- g[order(g$hi - g$lo, g$lo), ]
+    g$y <- NA_real_
+    for (r in seq_len(nrow(g))) {
+      if (position == "inside") {
+        y <- max(tg$top[tg$pos >= g$lo[r] - 1e-9 & tg$pos <= g$hi[r] + 1e-9]) + 0.05 * rng
+        prev <- seq_len(r - 1)
+        prev <- prev[g$lo[prev] <= g$hi[r] & g$hi[prev] >= g$lo[r]]
+        if (length(prev) > 0) y <- max(y, max(g$y[prev]) + step)
+      } else {
+        y <- max(tg$top) + 0.05 * rng + (r - 1) * step
+      }
+      g$y[r] <- y
+    }
+    g$ytext <- g$y + step   # room for the stars above the top bracket
+    g
+  })
+  out <- do.call(rbind, out)
+  out$label <- p_to_stars(out$.p)
+  out$.id <- seq_len(nrow(out))
+  out$labelgeneid <- factor(out$labelgeneid, levels = levels(factor(data_long_tmp$labelgeneid)))
+  rownames(out) <- NULL
+  out
+}
+
+# Brackets for the Expression Plot (Separate mode).
+expression_sig_brackets <- function(data_long_tmp, results_long_tmp, x_col, color_col, MetaData) {
+  if (is.null(input$exp_show_pvalue) || input$exp_show_pvalue != "YES") return(NULL)
+  if (input$plotformat == "line" && !identical(x_col, color_col)) {
+    showNotification("P-values on line plots are shown only when Color By is None or the same as X Axis.",
+                     type = "warning", duration = 6)
+    return(NULL)
+  }
+  sig_bracket_df(data_long_tmp, results_long_tmp, DataReactive()$sel_comp, MetaData, x_col, color_col,
+                 p_col = input$exp_pvalue_type, p_cut = as.numeric(input$exp_pvalue_cut),
+                 position = input$exp_pvalue_pos, dodge = input$plotformat != "line",
+                 violin = input$plotformat == "violin")
+}
+
+add_sig_brackets <- function(p, ann) {
+  if (is.null(ann) || nrow(ann) == 0) return(p)
+  # ggsignif always warns "Ignoring unknown aesthetics" in manual mode; it is harmless.
+  p + suppressWarnings(ggsignif::geom_signif(data = ann,
+                            aes(xmin = start, xmax = end, annotations = label,
+                                y_position = y, group = .id),
+                            manual = TRUE, inherit.aes = FALSE, tip_length = 0.01,
+                            textsize = 6, vjust = 0.5, color = "black")) +
+    geom_blank(data = ann, aes(y = ytext), inherit.aes = FALSE)
+}
+
+# Manual Y Max is raised when needed so the brackets are not cut off.
+sig_ymax <- function(ymax, ann) {
+  if (is.null(ann) || nrow(ann) == 0) return(ymax)
+  ymax <- suppressWarnings(as.numeric(ymax))
+  if (is.na(ymax)) return(ymax)
+  max(ymax, ann$ytext)
+}
+
 output$selectGroupSampleExpression <- renderUI(shared_header_content())
 
 # Exposed as a named reactive (rather than a local var inside the observe()
@@ -409,16 +619,17 @@ boxplot_out <- eventReactive(input$plot_exp,  {
     data_long_tmp$.colorby_none <- "All"
     colorby <- sym(".colorby_none")
   }
+  sig_ann <- NULL
 
   if (input$SeparateOnePlot == "Separate") {
     p <- ggplot(data_long_tmp,aes(x=!!plotx,y=expr,fill=!!colorby)) +
       facet_wrap(~ labelgeneid, scales = "free", ncol = ncol)
     if (input$plotformat == "boxplot") {
-      p <- p + geom_boxplot() +
+      p <- p + geom_boxplot(position = position_dodge(width = sig_dodge_width)) +
         stat_summary(aes(group=!!colorby), fun=mean, geom="point", shape=18,size=3, color = "red", position = position_dodge(width=0.8))
     }
     if (input$plotformat == "violin") {
-      p <- p + geom_violin(trim = FALSE) +
+      p <- p + geom_violin(trim = FALSE, position = position_dodge(width = sig_dodge_width)) +
         stat_summary(fun=mean, geom="point",shape=18,size=3,color = "red",position = position_dodge(width=0.8))
     }
     if (input$plotformat == "barplot") {
@@ -433,8 +644,11 @@ boxplot_out <- eventReactive(input$plot_exp,  {
     
     if (input$IndividualPoint == "YES")
       #browser()
-      p <- p +   geom_jitter(aes(fill=!!colorby), shape=21, size=2, color="black", position = position_jitterdodge(jitter.width=0.25))
+      p <- p +   geom_jitter(aes(fill=!!colorby), shape=21, size=2, color="black", position = position_jitterdodge(jitter.width=0.25, dodge.width = sig_dodge_width))
     #geom_dotplot(binaxis='y', stackdir='center', dotsize = 0.5,  position = position_dodge(width=0.8))
+    sig_ann <- expression_sig_brackets(data_long_tmp, DataExpReactive()$result_long_tmp, input$plotx,
+                                       if (Val_colorby == "None") input$plotx else Val_colorby, MetaData)
+    p <- add_sig_brackets(p, sig_ann)
     if (Val_colorby!="None" ) {
       #browser()
       N_color<-data_long_tmp%>%dplyr::select(!!colorby)%>%unlist%>%unname%>%as.character%>%unique%>%length
@@ -496,7 +710,7 @@ boxplot_out <- eventReactive(input$plot_exp,  {
              strip.text.x = element_text(size=input$expression_titlefontsize))
   }
   if (input$exp_plot_Y_range=="Manual") {
-    p <- apply_manual_yrange(p, data_long_tmp$expr, input$exp_plot_Ymin, input$exp_plot_Ymax)
+    p <- apply_manual_yrange(p, data_long_tmp$expr, input$exp_plot_Ymin, sig_ymax(input$exp_plot_Ymax, sig_ann))
   }
   p
 })
@@ -614,11 +828,11 @@ browsing_out <- eventReactive(plot_exp_control(),{
     facet_wrap(~ labelgeneid, scales = "free",nrow = nrow, ncol = ncol)
   
   if (input$plotformat == "boxplot") {
-    p <- p + geom_boxplot() +
+    p <- p + geom_boxplot(position = position_dodge(width = sig_dodge_width)) +
       stat_summary(aes(group=!!colorby), fun=mean, geom="point", shape=18,size=3, color = "red", position = position_dodge(width=0.8))
   }
   if (input$plotformat == "violin") {
-    p <- p + geom_violin(trim = FALSE) +
+    p <- p + geom_violin(trim = FALSE, position = position_dodge(width = sig_dodge_width)) +
       stat_summary(fun=mean, geom="point",shape=18,size=3,color = "red",position = position_dodge(width=0.8))
   }
   if (input$plotformat == "barplot") {
@@ -632,8 +846,11 @@ browsing_out <- eventReactive(plot_exp_control(),{
   }
   
   if (input$IndividualPoint == "YES")
-    p <- p +   geom_jitter(aes(fill=!!colorby), shape=21, size=2, color="black", position = position_jitterdodge(jitter.width=0.25))
+    p <- p +   geom_jitter(aes(fill=!!colorby), shape=21, size=2, color="black", position = position_jitterdodge(jitter.width=0.25, dodge.width = sig_dodge_width))
   #geom_dotplot(binaxis='y', stackdir='center', dotsize = 0.5,  position = position_dodge(width=0.8))
+  sig_ann <- expression_sig_brackets(data_long_tmp, filter(results_long, UniqueID %in% tmpids$UniqueID) %>% as.data.frame(),
+                                     input$plotx, if (Val_colorby == "None") input$plotx else Val_colorby, MetaData)
+  p <- add_sig_brackets(p, sig_ann)
   if (Val_colorby!="None" ) {
     #browser()
     N_color<-data_long_tmp%>%dplyr::select(!!colorby)%>%unlist%>%unname%>%as.character%>%unique%>%length
@@ -655,7 +872,7 @@ browsing_out <- eventReactive(plot_exp_control(),{
   }
   
   if (input$exp_plot_Y_range=="Manual") {
-    p <- apply_manual_yrange(p, data_long_tmp$expr, input$exp_plot_Ymin, input$exp_plot_Ymax)
+    p <- apply_manual_yrange(p, data_long_tmp$expr, input$exp_plot_Ymin, sig_ymax(input$exp_plot_Ymax, sig_ann))
   }
   p
   
