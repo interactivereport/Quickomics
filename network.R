@@ -13,6 +13,8 @@ current_nw_genes <- reactiveVal()
 current_network <- reactiveVal()
 
 compute_network <- function(data_wide) {
+  minCol=max(round(ncol(data_wide)/2), 2)
+  data_wide <- data_wide[rowSums(!is.na(data_wide)) >= minCol, ]
   # Trim to 10k genes
   if (nrow(data_wide) > 10000) {
     dataSD <- apply(data_wide, 1, sd, na.rm = TRUE)
