@@ -393,10 +393,10 @@ reconcile_state <- function(visible, old_meta, old_samples, old_tests,
     hidden_attrs <- setdiff(attrs, visible)
     
     if (length(hidden_attrs) > 0) {
-      calc_dt <- md_filt[type %in% hidden_attrs]
-      calc_meta <- split(calc_dt$group, calc_dt$type)
-      calc_meta <- lapply(calc_meta, function(x) unique(as.character(x)))
-      calc_meta <- calc_meta[lapply(calc_meta, length) > 0]
+      # Keep every hidden attribute, even with no values left (0 samples),
+      # so its row and widgets stay on the page
+      calc_meta <- lapply(hidden_attrs, function(a) md_filt[type == a, unique(as.character(group))])
+      names(calc_meta) <- hidden_attrs
       out$meta <- c(out$meta, calc_meta)
     }
     return(out)  
@@ -453,6 +453,11 @@ observeEvent(input$apply_gs_changes, {
     showNotification("No pending changes to apply.", type = "message", duration = 3)
     return()
   }
+  if (length(state$samples) == 0) {
+    showNotification("There is no sample left, so there is nothing to apply. Put some values or samples back first.",
+                     type = "warning", duration = 6)
+    return()
+  }
   withProgress(message = "Applying changes to project data ...", {
     apply_group_sample_changes()
   })
@@ -460,7 +465,10 @@ observeEvent(input$apply_gs_changes, {
 
 output$gs_pending_note <- renderUI({
   req(length(state$meta) > 0)
-  if (isTRUE(gs_has_pending())) {
+  if (length(state$samples) == 0) {
+    tags$span(style = "color:#d9534f; font-weight:bold; margin-left:10px;",
+              "There is no sample left. Drag some values or samples back to Keep.")
+  } else if (isTRUE(gs_has_pending())) {
     tags$span(style = "color:#d9534f; font-weight:bold; margin-left:10px;",
               "Changes not applied yet. Other tabs still use the previous selection.")
   } else {
@@ -512,7 +520,9 @@ output$ui_all_types <- renderUI({
 
 # SAMPLES UI
 output$ui_source_s <- renderUI({
-  req(length(state$samples) > 0)
+  # No req() on state$samples: the box must still render when 0 samples are
+  # left, otherwise input$source_s keeps its last (stale) value
+  req(length(state$meta) > 0)
   shinyjqui::orderInput(
     'source_s', 'Available Samples:',
     items = state$samples, width = '100%',
@@ -592,6 +602,25 @@ observe({
     ui_samples <- input$source_s
     ui_tests   <- input$source_test
     
+    # An orderInput with no items reports NULL, the same as one that has not
+    # rendered yet. A Keep box is really empty when its Remove box holds every
+    # value of the attribute; the same goes for the sample boxes.
+    all_grps <- all_group_list()
+    for (a in expected_attrs) {
+      if (is.null(ui_meta[[a]])) {
+        rm_vals <- input[[paste0("remove_", a)]]
+        if (!is.null(rm_vals) && all(as.character(all_grps[[a]]) %in% as.character(rm_vals))) {
+          ui_meta[a] <- list(character(0))
+        }
+      }
+    }
+    if (is.null(ui_samples)) {
+      rm_s <- input$dest_s
+      if (!is.null(rm_s) && all(as.character(all_samples_vec) %in% as.character(rm_s))) {
+        ui_samples <- character(0)
+      }
+    }
+
     if (any(sapply(ui_meta, is.null))) return()
     # if (is.null(ui_samples) || is.null(ui_tests)) return()
     if (is.null(ui_samples)) return()
@@ -668,6 +697,11 @@ observe({
     log_debug("Groups and Samples: committing reconciled state -- ", length(new_state$samples),
               " samples, ", length(new_state$tests), " tests.")
     updating_from_model(TRUE)
+
+    if (length(new_state$samples) == 0 && length(state$samples) > 0) {
+      showNotification("There is no sample left. Drag some values or samples back to Keep, or press Reset All.",
+                       type = "warning", duration = 8)
+    }
 
     state$meta    <- new_state$meta
     state$samples <- new_state$samples
