@@ -1,0 +1,9 @@
+# Copy to .Renviron and fill in values for this server. Never commit .Renviron.
+QUICKOMICS_API_URL=https://your-api-host/path/
+QUICKOMICS_API_USERNAME=your-username
+QUICKOMICS_API_PASSWORD=your-password
+QUICKOMICS_API_AUTOSTART=true-or-false
+QUICKOMICS_API_COMPOSE_DIR=/path/to/QuickomicsAPI
+QUICKOMICS_API_MAX_RETRIES=number-of-retries
+QUICKOMICS_API_TIMEOUT_SEC=timeout-in-seconds
+QUICKOMICS_API_RETRY_BACKOFF_SEC=backoff-in-seconds
