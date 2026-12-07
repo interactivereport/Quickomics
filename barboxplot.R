@@ -93,6 +93,16 @@ p_to_stars <- function(p) {
 # so bracket ends land on the boxes.
 sig_dodge_width <- 0.8
 
+# Red-diamond group mean on box and violin plots. Colour, size and show/hide
+# come from the Expression Plot side panel; NULL adds nothing to the plot.
+mean_point_layer <- function(input, mapping = NULL) {
+  if (identical(input$exp_show_mean, "NO")) return(NULL)
+  col <- if (is.null(input$exp_mean_col)) "red" else input$exp_mean_col
+  size <- if (is.null(input$exp_mean_size)) 3 else input$exp_mean_size
+  stat_summary(mapping, fun = mean, geom = "point", shape = 18, size = size,
+               color = col, position = position_dodge(width = sig_dodge_width))
+}
+
 # Test and control samples of each comparison, from sel_comp (sample_list,
 # Group_name, Group_test, Group_ctrl). Returns one row per comparison and
 # side: test, side ("test"/"ctrl"), sampleid.
@@ -626,11 +636,11 @@ boxplot_out <- eventReactive(input$plot_exp,  {
       facet_wrap(~ labelgeneid, scales = "free", ncol = ncol)
     if (input$plotformat == "boxplot") {
       p <- p + geom_boxplot(position = position_dodge(width = sig_dodge_width)) +
-        stat_summary(aes(group=!!colorby), fun=mean, geom="point", shape=18,size=3, color = "red", position = position_dodge(width=0.8))
+        mean_point_layer(input, aes(group=!!colorby))
     }
     if (input$plotformat == "violin") {
       p <- p + geom_violin(trim = FALSE, position = position_dodge(width = sig_dodge_width)) +
-        stat_summary(fun=mean, geom="point",shape=18,size=3,color = "red",position = position_dodge(width=0.8))
+        mean_point_layer(input)
     }
     if (input$plotformat == "barplot") {
       p <- p + stat_summary(fun.data=mean_se, position=position_dodge(0.8), geom="errorbar",aes(width=0.5)) +
@@ -829,11 +839,11 @@ browsing_out <- eventReactive(plot_exp_control(),{
   
   if (input$plotformat == "boxplot") {
     p <- p + geom_boxplot(position = position_dodge(width = sig_dodge_width)) +
-      stat_summary(aes(group=!!colorby), fun=mean, geom="point", shape=18,size=3, color = "red", position = position_dodge(width=0.8))
+      mean_point_layer(input, aes(group=!!colorby))
   }
   if (input$plotformat == "violin") {
     p <- p + geom_violin(trim = FALSE, position = position_dodge(width = sig_dodge_width)) +
-      stat_summary(fun=mean, geom="point",shape=18,size=3,color = "red",position = position_dodge(width=0.8))
+      mean_point_layer(input)
   }
   if (input$plotformat == "barplot") {
     p <- p + stat_summary(fun.data=mean_se, position=position_dodge(0.8), geom="errorbar",aes(width=0.5)) +
