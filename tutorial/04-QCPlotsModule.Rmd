@@ -4,7 +4,7 @@ The “QC Plots” module performs basic QC analyses, as described in following 
 
 ## PCA Plot
 
-The principle component analysis (PCA) plot displays, by default, the first 2 PC’s in the dataset and colors study groups with “none” selected in shape and size settings. This plot is highly customizable. Users can change the display by annotating the plot with different colors, shapes, size scheme, as well as label selected subsets data points. Any two of the first ten principal components can be selected for the plot. The “Color By” setting is shared with the “PCA 3D Plot”, “PCA 3D Interactive” and “Distance Heatmap” tabs, and “Shape By” is shared with “PCA 3D Interactive”; the other settings apply only to the PCA plot.
+The principal component analysis (PCA) plot displays, by default, the first 2 PC’s in the dataset and colors study groups with “none” selected in shape and size settings. This plot is highly customizable. Users can change the display by annotating the plot with different colors, shapes, size scheme, as well as label selected subsets data points. Any two of the first ten principal components can be selected for the plot. The “Color By” setting is shared with the “PCA 3D Plot”, “PCA 3D Interactive” and “Distance Heatmap” tabs, and “Shape By” is shared with “PCA 3D Interactive”; the other settings apply only to the PCA plot.
 
 [![](Figures/FigureS4.1_1.png)](Figures/FigureS4.1_1.png)
 
