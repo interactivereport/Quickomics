@@ -223,7 +223,7 @@ fluidPage(
                                          ),
                                          conditionalPanel("input.groupplot_tabset=='Covariates'",
                                                           selectizeInput("covar_variates", label="Select Covariates:", choices=NULL, multiple = TRUE),
-                                                          numericInput("covar_PC_cutoff", label= "Principle Component (PC) Cutoff (% explained variance)",  value = 5, min=0, max=100, step=1),
+                                                          numericInput("covar_PC_cutoff", label= "Principal Component (PC) Cutoff (% explained variance)",  value = 5, min=0, max=100, step=1),
                                                           numericInput("covar_FDR_cutoff", label= "Choose FDR Value Cutoff", value=0.1, min=0, max=1, step=0.001),
                                                           sliderInput("covar_ncol", label= "Number of Columns for Plots", min = 1, max = 6, step = 1, value = 3)
                                          ),

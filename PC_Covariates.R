@@ -2,7 +2,7 @@
 #The significance is computed using correlation method for numeric covariates, and ANOVA for categorical covariates.
 #Output files (Excel file and PDF plots) will be saved in output directory with prefix as specified by the user (out_prefix). If out_prefix=NULL, will only return results as R list object. 
 #exp is expression matrix (logTPM, logCPM, etc), meta is meta data. Column names (samples) of exp must match row names of meta. 
-#PC_cutoff: select which principle components to be used in analysis. Default 5 will select components that explain more than 5% of variance in the data.
+#PC_cutoff: select which principal components to be used in analysis. Default 5 will select components that explain more than 5% of variance in the data.
 #FDR_cutoff will choose the covariate-PC pairs that pass this cutoff.
 #N_col: number of columns for facet plots
 #Besides the output files, return R list object including the following:
@@ -108,14 +108,14 @@ Covariate_PC_Analysis<-function(exp, meta, out_prefix, PC_cutoff=5, FDR_cutoff=0
   return(res)
 }
 
-#Plot one covariate vs. one principle component. Can be useful when there are too many categories for the default faceted plot.
+#Plot one covariate vs. one principal component. Can be useful when there are too many categories for the default faceted plot.
 #Input: res_file is RDS file from function Covariate_PC_Analysis. add_text will add a line below the plot to show if the covariate vs PC is significant. 
 plot_covariate_PC<-function(res_file, pc, var, out_file, width=10, height=8, add_text=TRUE) {
   res<-readRDS(res_file)
   data.all=res$data.all
   selVar=res$selVar_All
   if (!(var %in% names(data.all))) {cat("Covariate ", var, " not in MetaData. Please check the spelling of covariate.\n", sep=""); return(NULL)}
-  if (!(pc %in% names(data.all))) {cat(pc, " not in principle component scores. Please check the spelling.\n", sep=""); return(NULL)}
+  if (!(pc %in% names(data.all))) {cat(pc, " not in principal component scores. Please check the spelling.\n", sep=""); return(NULL)}
   Num_names=names(dplyr::select_if(data.all, is.numeric))
   if (var %in% Num_names) { #numeric covariate
     p<-ggplot(data.all, aes(x=!!sym(var), y=!!sym(pc)) )+geom_point()+
@@ -138,7 +138,7 @@ plot_covariate_PC<-function(res_file, pc, var, out_file, width=10, height=8, add
 
 #compute covariate vs PC significance. For numerical covariates, use correlation, for categorical covariates, use ANOVA.
 #exp is expression matrix (logTPM, logCPM, etc), meta is meta data. Column names (samples) of exp must match row names of meta. 
-#PC_cutoff: select which principle components to be used in analysis. Default 5 will select components that explain more than 5% of variance in the data.
+#PC_cutoff: select which principal components to be used in analysis. Default 5 will select components that explain more than 5% of variance in the data.
 Compute_Corr_Anova<-function(exp, meta, PC_cutoff=5) {
   require(tidyverse); require(psych); require(broom)
   meta=data.frame(meta)
